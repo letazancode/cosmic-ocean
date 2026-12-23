@@ -1,0 +1,27 @@
+{
+  "name": "cosmic-ocean",
+  "version": "1.0.0",
+  "private": false,
+  "description": "Elsewhere — The Cosmic Ocean: an interactive 100% procedural WebGL2 ocean mirroring turning spiral galaxies, volcanic basalt outcrops, sunken quartz spires, and a translucent deep-water leviathan.",
+  "license": "MIT",
+  "type": "module",
+  "homepage": "https://letazancode.com/play/cosmic-ocean/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/letazancode/cosmic-ocean.git"
+  },
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "three": "0.188.0"
+  },
+  "devDependencies": {
+    "@types/three": "0.188.0",
+    "typescript": "5.9.3",
+    "vite": "8.4.5"
+  }
+}

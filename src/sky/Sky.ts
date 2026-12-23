@@ -45,6 +45,10 @@ export class Sky {
   private pinned: { path: MeteorPath; age: number } | null = null;
   /** The scheduled meteor on its way. It is aimed once, when it starts, and then stays fixed in the sky. */
   private live: { slot: number; path: MeteorPath } | null = null;
+  /** The pace of the meteor schedule. A new pace waits until the live meteor has ended, so none is cut off. */
+  private meteorPace = 1;
+  /** A slot that was already under way when the pace changed. It stays dark, so no meteor appears half burnt. */
+  private missed: number | null = null;
 
   constructor(size: number, private readonly anisotropy: number) {
     this.cubes = this.createCubes(size);
@@ -133,10 +137,11 @@ void main() {
     this.rotate(time);
   }
 
-  update(renderer: THREE.WebGLRenderer, time: number): void {
-    this.rotate(time);
-    this.moveMeteor(time);
-    if (!this.freezeUpdates) this.bakeStrip(renderer, time);
+  /** `time` runs in real seconds and ages the meteors. `eventPace` sets how often they come. `skyTime` turns the sky and the galaxies. */
+  update(renderer: THREE.WebGLRenderer, time: number, eventPace = 1, skyTime = time): void {
+    this.rotate(skyTime);
+    this.moveMeteor(time, eventPace);
+    if (!this.freezeUpdates) this.bakeStrip(renderer, skyTime);
     this.turnDust();
   }
 
@@ -146,13 +151,18 @@ void main() {
     this.live = null;
   }
 
-  private moveMeteor(time: number): void {
+  private moveMeteor(time: number, pace: number): void {
     if (this.pinned) {
       this.drawMeteor(this.pinned.path, this.pinned.age * this.pinned.path.seconds);
       return;
     }
-    const now = slotAt(time);
-    if (!now) {
+    if (pace !== this.meteorPace && !this.live) {
+      this.meteorPace = pace;
+      this.missed = slotAt(time, pace)?.slot ?? null;
+    }
+    const now = slotAt(time, this.meteorPace);
+    if (!now || now.slot !== this.missed) this.missed = null;
+    if (!now || this.missed !== null) {
       this.live = null;
       skyUniforms.uMeteor.value.w = 0;
       return;

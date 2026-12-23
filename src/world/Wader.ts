@@ -1,9 +1,11 @@
 import * as THREE from 'three';
+import { MOVEMENT_CONFIG } from '../config';
 import type { Impulse } from '../water/WaveField';
 import { bedAt, type Bed, waterDepth } from './bathymetry';
+import { pushOutOfSeaStack } from './Monoliths';
 
 export interface MoveInput { forward: number; right: number; sprint: boolean }
-/** `x` and `z` are where the foot is, in metres. */
+/** `x` and `z` are where the foot is, in metres. `speed` is how hard the leg drives the water (`wakeSpeed`), in m/s. */
 export interface StepEvent { side: -1 | 1; speed: number; depth: number; strength: number; bed: Bed; x: number; z: number }
 export interface GaitListener { plant(e: StepEvent): void; lift(e: StepEvent): void }
 /** Also hears the places that the person passes. Pans run from -1 (left of the gaze) to 1 (right). */
@@ -13,9 +15,9 @@ export interface JourneyListener extends GaitListener {
   setEnvironment(abyssProximity: number, leviathanProximity: number, leviathanPan: number): void;
 }
 
-const EYE = 1.65;
-const WALK = { speed: 0.85, stride: 0.70 };   // 1.21 steps/s
-const FAST = { speed: 1.62, stride: 0.94 };   // 1.72 steps/s
+const EYE = MOVEMENT_CONFIG.eyeHeight;
+const WALK = { speed: MOVEMENT_CONFIG.walkSpeed, stride: MOVEMENT_CONFIG.walkStride };   // 1.72 steps/s
+const FAST = { speed: MOVEMENT_CONFIG.runSpeed, stride: MOVEMENT_CONFIG.runStride };     // 2.57 steps/s
 const FOOT_SIDE = 0.20;
 const PITCH_LIMIT = 1.5;
 /** One pulse of the moving shin, in seconds. Fixed, so the wake is the same at every display rate. */
@@ -90,7 +92,7 @@ export class Wader {
     const top = pace.speed * THREE.MathUtils.clamp(1 - (this.depth - 0.15) * 0.9, 0.86, 1.06);
     const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw);
     const tx = (r * cos - f * sin) * top, tz = (-r * sin - f * cos) * top;
-    const ease = 1 - Math.exp(-dt / (tx || tz ? 0.28 : 0.2));
+    const ease = 1 - Math.exp(-dt / (tx || tz ? MOVEMENT_CONFIG.accelSeconds : MOVEMENT_CONFIG.decelSeconds));
     this.vx += (tx - this.vx) * ease;
     this.vz += (tz - this.vz) * ease;
     this.speed = Math.hypot(this.vx, this.vz);
@@ -99,6 +101,7 @@ export class Wader {
     this.x += this.vx * dt;
     this.z += this.vz * dt;
     if (this.speed > 0) {
+      this.collide();
       this.depth = waterDepth(this.x, this.z);
       if (this.speed > 0.05) {
         this.dirX = this.vx / this.speed;
@@ -107,6 +110,19 @@ export class Wader {
     }
     this.follow(dt);
     this.walk(dt, tx !== 0 || tz !== 0, pace.stride);
+  }
+
+  /** Solid stone stops the part of the motion that goes into it, so the walker slides along the cliff. A placed pose stays until it moves. */
+  private collide(): void {
+    const push = pushOutOfSeaStack(this.x, this.z, MOVEMENT_CONFIG.playerRadius);
+    if (!push.hit) return;
+    this.x = push.x;
+    this.z = push.z;
+    const inward = this.vx * push.nx + this.vz * push.nz;
+    if (inward >= 0) return;
+    this.vx -= inward * push.nx;
+    this.vz -= inward * push.nz;
+    this.speed = Math.hypot(this.vx, this.vz);
   }
 
   private follow(dt: number): void {
@@ -143,6 +159,11 @@ export class Wader {
     return THREE.MathUtils.smoothstep(Math.abs(this.turn), 0.08, 0.3);
   }
 
+  /** The speed that the water and the ear feel. Past 1.45 m/s the leg cuts through, so a run stirs the water a little more and not many times more. */
+  private get wakeSpeed(): number {
+    return Math.min(this.speed, 1.45) + 0.18 * Math.max(this.speed - 1.45, 0);
+  }
+
   private stand(): void {
     this.soles[0] = this.beside(-FOOT_SIDE, 0);
     this.soles[1] = this.beside(FOOT_SIDE, 0);
@@ -154,7 +175,7 @@ export class Wader {
 
   private event(strength: number, at: Point): StepEvent {
     const bed = bedAt(this.x, this.z);
-    return { side: this.swing, speed: this.speed, depth: bed.h, strength, bed, x: at.x, z: at.z };
+    return { side: this.swing, speed: this.wakeSpeed, depth: bed.h, strength, bed, x: at.x, z: at.z };
   }
 
   private walk(dt: number, wants: boolean, pace: number): void {
@@ -183,7 +204,7 @@ export class Wader {
     // Each half step of a turn twists the ankle that carries the weight.
     if (before < 0.5 && this.phase >= 0.5) this.pivot(this.soles[1 - this.sole]);
     if (before < 1 && this.phase >= 1) {
-      const strength = 0.75 + 0.25 * Math.min(this.speed / WALK.speed, 1.6);
+      const strength = 0.75 + 0.25 * Math.min(this.speed / WALK.speed, 1.45);
       this.soles[this.sole] = landing;
       this.plant(landing, strength * this.step.force);
       this.pivot(landing);
@@ -222,7 +243,7 @@ export class Wader {
     const x = from.x + (landing.x - from.x) * done, z = from.z + (landing.z - from.z) * done;
     // Over a shoal, or in a run, the walker is as fast as the waves (1 = the same speed). The bow wave cannot leave, and piles up.
     const pace = this.speed / Math.sqrt(9.81 * this.depth), crowd = 1 - 0.5 * THREE.MathUtils.smoothstep(pace, 0.68, 0.95);
-    const strength = 3.4 * this.speed * this.speed * Math.sin(Math.PI * done) * this.step.force * crowd;
+    const strength = 3.4 * this.wakeSpeed ** 2 * Math.sin(Math.PI * done) * this.step.force * crowd;
     const turning = this.turning, sway = Math.sin(2 * Math.PI * (3 * done + this.step.sway));
     this.step.fan.forEach((degrees, i) => {
       const side = i ? -1 : 1, lead = side * sway;
@@ -298,7 +319,7 @@ export class Wader {
     const { near, span, strength: [soft, hard] } = opening ? OPENING : FLICK;
     for (let i = 0; i < flicked; i++) {
       const share = (i + this.chance(0, 1)) / flicked;
-      const reach = (near + span * share) * Math.max(1, 0.7 + 0.3 * this.speed / WALK.speed);
+      const reach = (near + span * share) * Math.max(1, 0.7 + 0.3 * Math.min(this.speed / WALK.speed, 1.45));
       const due = opening ? OPENING.due + OPENING.spread * share : this.chance(0.2, 0.5);
       // The opening drops fall left and right in turn, so they never bunch on one side.
       const heading = opening ? (i % 2 ? 1 : -1) * this.swing * this.chance(2, 26) : this.chance(-34, 34);
@@ -326,7 +347,7 @@ export class Wader {
 
   applyTo(camera: THREE.PerspectiveCamera, dt: number): void {
     // A small rise at mid-stance. It settles to exactly eye height at rest.
-    const rise = this.moving && this.bob ? 0.016 * Math.sin(Math.PI * Math.min(this.phase, 1)) * Math.min(this.speed, 1) : 0;
+    const rise = this.moving && this.bob ? 0.016 * Math.sin(Math.PI * Math.min(this.phase, 1)) * Math.min(this.speed / WALK.speed, 1.35) : 0;
     this.lift += (rise - this.lift) * (1 - Math.exp(-dt * 9));
     if (Math.abs(this.lift) < 1e-5) this.lift = 0;
     camera.position.set(this.x, EYE + this.lift, this.z);

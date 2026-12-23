@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { PACING_CONFIG } from './config';
 import { ABYSS, CLEFT_SPIRES, CONSTELLATION_NODES, type CosmicWaterState, leviathanPose, SHOAL } from './core/cosmicState';
 import { updateViewRays } from './core/viewRay.glsl';
 import { PostPipeline } from './post/PostPipeline';
@@ -33,15 +34,14 @@ const SPIRE_LEAD = 10;
 const SPIRE_REACH = 10;
 /** The spires lie left of the walk, so their chimes stay softly on that side. */
 const SPIRE_PAN = { min: -0.65, max: -0.25 };
-/** The silhouette's glide in radians per second: one circuit in about 57 s, so a late arrival soon meets the next pass. */
-const GLIDE_RATE = 0.11;
-/**
- * The silhouette waits here until the person first reaches the shoal. At normal pace the overlook is 25 to 27 s
- * away, so arriving there meets the opening of the whole-body bank (phase about 0). The close sweep follows it.
- */
-const GLIDE_START = -2.85;
 /** Where the gaze rests at the end of the opening. */
 const WAKE_REST_PITCH = { landscape: -0.02, portrait: 0 };
+
+/**
+ * Resolves after the browser has painted. The code after an `await` on the frame callback alone still runs before that frame is
+ * painted, so heavy work there would hold back the loader's newest progress.
+ */
+const nextFrame = () => new Promise<void>((resolve) => { requestAnimationFrame(() => setTimeout(resolve)); });
 
 /** 1 up to `near` metres, falling smoothly to 0 at `far`. */
 const proximity = (distance: number, near: number, far: number) => 1 - THREE.MathUtils.smoothstep(distance, near, far);
@@ -91,12 +91,14 @@ export class Experience {
   readonly wader: Wader;
   readonly awakening = new Awakening();
   time = 0;
+  /** Scene seconds times the event pace. It turns the sky. Walking, waves and the opening stay on `time`. */
+  eventTime = 0;
   timeScale = 1;
   renderScale = 1;
   /** Drives the constellation, the footstep pulse and the silhouette in the water. */
   readonly cosmicState: CosmicWaterState & { leviathanHidden?: boolean } = {
-    time: 0, wakeDistance: 0, stepOriginX: 0, stepOriginZ: 0, stepAge: STEP_IDLE, leviathanPhase: GLIDE_START,
-    leviathanHidden: false,
+    time: 0, wakeDistance: 0, stepOriginX: 0, stepOriginZ: 0, stepAge: STEP_IDLE,
+    leviathanPhase: PACING_CONFIG.leviathanGlideStart, leviathanHidden: false,
   };
   /** Holds the silhouette at one phase. */
   leviathanPhaseOverride: number | null = null;
@@ -105,7 +107,9 @@ export class Experience {
 
   /** Furthest metres ahead that the person has been. The light follows it. */
   private reached = 0;
-  private glidePhase = GLIDE_START;
+  /** The silhouette waits at its start phase until the person first reaches the shoal. */
+  private glidePhase: number = PACING_CONFIG.leviathanGlideStart;
+  private _eventPace: number = PACING_CONFIG.defaultPace;
   /** Nodes that have already sounded. */
   private readonly rung = new Set<number>();
   /** Spires that have already sounded. */
@@ -161,18 +165,46 @@ export class Experience {
     this.scene.add(this.outcropScene, this.water.mesh, this.sky.dome);
   }
 
-  /** Compiles every shader and bakes the first sky, so the first visible frame is complete. */
-  async prepare(): Promise<void> {
-    this.renderer.setRenderTarget(this.post.scene);
-    const world = this.renderer.compileAsync(this.scene, this.camera);
-    this.renderer.setRenderTarget(null);
+  /**
+   * Compiles every shader, bakes the first sky and draws one whole frame behind the loader, so the first visible frame is complete.
+   * Each stage starts only after its progress (0 to 1) has been painted.
+   */
+  async prepare(onProgress?: (progress: number, stage: string) => void): Promise<void> {
+    const { renderer } = this;
+    const begin = (progress: number, stage: string) => {
+      onProgress?.(progress, stage);
+      return nextFrame();
+    };
+
+    await begin(0.10, 'Shaping sky and water…');
+    renderer.setRenderTarget(this.post.scene);
+    const world = renderer.compileAsync(this.scene, this.camera);
+    renderer.setRenderTarget(null);
+    await Promise.all([world, this.sky.compile(renderer)]);
+
+    await begin(0.32, 'Carving reflections and stone…');
     await Promise.all([
-      world, this.underwater.compile(this.renderer, this.underwaterScene, this.camera),
-      this.reflection.compile(this.renderer, this.outcropScene),
-      this.sky.compile(this.renderer), this.seabed.compile(this.renderer),
-      ...this.waves.compile(), ...this.post.compile(this.renderer),
+      this.underwater.compile(renderer, this.underwaterScene, this.camera), this.reflection.compile(renderer, this.outcropScene),
     ]);
-    this.sky.prime(this.renderer, this.time);
+
+    await begin(0.52, 'Stirring shallow currents…');
+    await Promise.all([this.seabed.compile(renderer), ...this.waves.compile(), ...this.post.compile(renderer)]);
+
+    await begin(0.72, 'Painting the spiral sky…');
+    this.sky.prime(renderer, this.eventTime);
+
+    await begin(0.90, 'Warming first horizon…');
+    // No time passes, so no clock, foot or wave moves.
+    this.frame(0, { forward: 0, right: 0, sprint: false });
+    onProgress?.(1, 'Ready');
+  }
+
+  /** How fast the sky turns, meteors come and the silhouette circles. 1 = the natural pace. */
+  get eventPace(): number { return this._eventPace; }
+
+  /** Clamps to the limits of the config. A value that is not a finite number changes nothing. */
+  setEventPace(pace: number): void {
+    if (Number.isFinite(pace)) this._eventPace = THREE.MathUtils.clamp(pace, PACING_CONFIG.minPace, PACING_CONFIG.maxPace);
   }
 
   get qualityMode(): QualityMode { return this.mode; }
@@ -181,7 +213,7 @@ export class Experience {
   setQualityMode(mode: QualityMode, skySize: number): void {
     this.mode = mode;
     this.renderScale = 1;
-    this.sky.setSize(skySize, this.renderer, this.time);
+    this.sky.setSize(skySize, this.renderer, this.eventTime);
   }
 
   getInternalSceneSize(): [number, number] { return [this.post.scene.width, this.post.scene.height]; }
@@ -311,7 +343,7 @@ export class Experience {
     state.time = this.time;
     this.reached = Math.max(this.reached, -wader.z);
     state.wakeDistance = THREE.MathUtils.damp(state.wakeDistance, this.reached, 1 / WAKE_EASE, dt);
-    if (this.reached >= SHOAL.startD) this.glidePhase += GLIDE_RATE * dt;
+    if (this.reached >= SHOAL.startD) this.glidePhase += PACING_CONFIG.leviathanGlideRate * this._eventPace * dt;
     state.leviathanPhase = this.leviathanPhaseOverride ?? this.glidePhase;
     state.leviathanHidden = this.leviathanHidden;
 
@@ -327,6 +359,7 @@ export class Experience {
   frame(realDt: number, input: MoveInput): void {
     const dt = Math.min(realDt, 0.1) * this.timeScale;
     this.time += dt;
+    this.eventTime += dt * this._eventPace;
     this.renderer.info.reset();
     // A step in this frame starts its pulse at age 0.
     this.cosmicState.stepAge = Math.min(this.cosmicState.stepAge + dt, STEP_IDLE);
@@ -335,7 +368,7 @@ export class Experience {
     this.wader.applyTo(this.camera, dt);
     this.raise();
     this.stepJourney(dt);
-    this.sky.update(this.renderer, this.time);
+    this.sky.update(this.renderer, this.time, this._eventPace, this.eventTime);
     this.seabed.update(this.renderer, this.wader.x, this.wader.z);
     this.waves.update(dt, this.wader.x, this.wader.z, this.wader.moving, this.seabed);
     this.water.update(this.camera.position, this.waves, this.cosmicState);

@@ -14,6 +14,7 @@
   <div id="touch" aria-hidden="true">
     <div id="pad"><i></i></div>
     <button id="hold" type="button" tabindex="-1"><i></i></button>
+    <button id="run" type="button" tabindex="-1" aria-label="Toggle run" aria-pressed="false"><span>Run</span></button>
   </div>
 
   <main id="cover">
@@ -22,22 +23,40 @@
       <h1 id="title">The Cosmic Ocean</h1>
       <p class="actions">
         <button id="enter" type="button" disabled>Loading</button>
+        <button id="pace" type="button" aria-label="Cosmic event pace">Pace: 1×</button>
         <button id="mute" type="button" aria-pressed="false">Mute</button>
         <button id="quality" type="button" aria-pressed="true">Quality: Max</button>
       </p>
     </div>
     <dl class="keys mouse">
       <div><dt>WASD</dt><dd>Move</dd></div>
+      <div><dt>Shift</dt><dd>Run</dd></div>
       <div><dt>Mouse</dt><dd>Look</dd></div>
-      <div><dt>Shift</dt><dd>Fast</dd></div>
+      <div><dt>T</dt><dd>Pace</dd></div>
       <div><dt>M</dt><dd>Mute</dd></div>
       <div><dt>Esc</dt><dd>Pause</dd></div>
     </dl>
     <dl class="keys thumb">
       <div><dt>Left</dt><dd>Move</dd></div>
       <div><dt>Right</dt><dd>Look</dd></div>
+      <div><dt>Run</dt><dd>Toggle</dd></div>
     </dl>
   </main>
+
+  <section id="loader" aria-live="polite" aria-label="Loading The Cosmic Ocean">
+    <div class="loader-backdrop" aria-hidden="true"><div class="loader-nebula"></div></div>
+    <div class="loader-emblem" aria-hidden="true">
+      <div class="loader-ring outer"><i></i></div>
+      <div class="loader-ring inner"><i></i></div>
+      <div class="loader-core"></div>
+    </div>
+    <p class="loader-series">Elsewhere</p>
+    <p class="loader-title">The Cosmic Ocean</p>
+    <p id="loader-stage">Waking the ocean…</p>
+    <div class="loader-track" aria-hidden="true"><div id="loader-bar"></div></div>
+  </section>
+
+  <div id="toast" role="status" aria-live="polite" aria-hidden="true"></div>
 
   <script type="module" src="/src/main.ts"></script>
 </body>

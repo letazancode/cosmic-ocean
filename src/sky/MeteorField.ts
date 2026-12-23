@@ -1,10 +1,11 @@
 import * as THREE from 'three';
+import { PACING_CONFIG } from '../config';
 
 const DEG = Math.PI / 180;
-/** Each start stays within SPREAD of its even beat, so gaps run from 22 s to 45 s. */
-const MEAN = 33.5, SPREAD = 5.75;
 const LONGEST_BURN = 1.4;
 const TRAIN = 2.7; // six time constants of the green train
+/** The beat never gets shorter than this (s), and no start strays further from it than this share. One meteor then always ends before the next. */
+const SHORTEST_MEAN = 6.2, WIDEST_SPREAD = 0.22;
 /** Slot 7 as a test shows it: right of the great galaxy, over dark sky, with its mirror image also in view. */
 const FRAMED = { slot: 7, from: [2, 26], to: [22, 12], seconds: 0.9 } as const;
 /** The view that every other pinned slot is aimed at: due north on a 16:9 screen. */
@@ -56,11 +57,17 @@ export function pinnedPath(slot: number): MeteorPath {
   return { from, along, length: from.angleTo(to), seconds: FRAMED.seconds, light: 1 };
 }
 
-/** At most one meteor lives at a time: the longest lasts 4.1 s with its train, and the shortest gap is 22 s. */
-export function slotAt(time: number): { slot: number; age: number } | null {
-  const guess = Math.round(time / MEAN);
+/**
+ * `pace` brings the meteors closer together and never shortens one: `age` is always in real seconds. At most one meteor lives at a time:
+ * the longest lasts 4.1 s with its train, and the shortest gap is 22 s at pace 1 and 5.5 s at pace 4. Slot numbers belong to one pace.
+ */
+export function slotAt(time: number, pace = 1): { slot: number; age: number } | null {
+  const safePace = Math.max(0.25, pace);
+  const mean = Math.max(PACING_CONFIG.meteorMeanIntervalSeconds / safePace, SHORTEST_MEAN);
+  const spread = Math.min(PACING_CONFIG.meteorSpreadSeconds / safePace, WIDEST_SPREAD * mean);
+  const guess = Math.round(time / mean);
   for (const slot of [guess, guess - 1]) {
-    const age = time - (MEAN * slot + SPREAD * (2 * dice(slot)() - 1));
+    const age = time - (mean * slot + spread * (2 * dice(slot)() - 1));
     if (slot > 0 && age >= 0) return age < LONGEST_BURN + TRAIN ? { slot, age } : null;
   }
   return null;

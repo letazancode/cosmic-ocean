@@ -13,10 +13,14 @@ interface Sources {
   limits: { texture: number; cube: number; renderbuffer: number };
   enter(): void;
   setQualityMode(mode: QualityMode): void;
+  /** Without it the hook sets the pace of the world directly. */
+  setEventPace?: (pace: number) => void;
 }
 
 /** `window.__COSMIC_OCEAN__`: read state and drive the scene in tests. Angles are radians. Pitch below zero looks down. */
-export function installTestHook({ world, controls, meter, status, limits, enter, setQualityMode }: Sources): void {
+export function installTestHook({
+  world, controls, meter, status, limits, enter, setQualityMode, setEventPace = (pace) => world.setEventPace(pace),
+}: Sources): void {
   const params = new URLSearchParams(window.location.search);
   if (params.get('freezeSky') === '1') world.sky.freezeUpdates = true;
   if (params.get('noReadback') === '1') world.waves.readbackEnabled = false;
@@ -47,6 +51,8 @@ export function installTestHook({ world, controls, meter, status, limits, enter,
         ripplesActive: wader.moving || waves.peakHeight > 1e-4,
         skyCubeUpdates: sky.updates,
         time: world.time,
+        running: controls.running,
+        eventPace: world.eventPace,
         renderScale: world.renderScale,
         qualityMode: world.qualityMode,
         internalSceneSize: world.getInternalSceneSize(),
@@ -81,6 +87,14 @@ export function installTestHook({ world, controls, meter, status, limits, enter,
     clearWaves: () => world.waves.clear(),
     setTimeScale(scale: number) {
       world.timeScale = Math.max(0, scale);
+    },
+    /** The pace of the sky, the meteors and the silhouette. The world clamps it to its limits. */
+    setEventPace(pace: number) {
+      if (!Number.isFinite(pace)) throw new TypeError(`Not a finite number: ${pace}`);
+      setEventPace(pace);
+    },
+    setRunning(on: boolean) {
+      controls.setRunning(Boolean(on));
     },
     setDiagnostics(opts: { freezeSky?: boolean; readbackEnabled?: boolean } = {}) {
       if (typeof opts.freezeSky === 'boolean') world.sky.freezeUpdates = opts.freezeSky;

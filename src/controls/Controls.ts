@@ -15,10 +15,16 @@ const STICK_RADIUS = 46;
 const IDLE_MS = 1400;
 
 const FORWARD = ['KeyW', 'ArrowUp'], BACK = ['KeyS', 'ArrowDown'], LEFT = ['KeyA', 'ArrowLeft'], RIGHT = ['KeyD', 'ArrowRight'];
-const FAST = ['ShiftLeft', 'ShiftRight'];
-const HANDLED = new Set([...FORWARD, ...BACK, ...LEFT, ...RIGHT, ...FAST, 'Space']);
+/** One press turns the run on or off. These keys are never held keys. */
+const RUN = new Set(['ShiftLeft', 'ShiftRight']);
+const HANDLED = new Set([...FORWARD, ...BACK, ...LEFT, ...RIGHT, 'Space']);
 
-export interface ControlEvents { pause(): void; mute(): void }
+export interface ControlEvents {
+  pause(): void;
+  mute(): void;
+  cyclePace?: () => void;
+  onRunChange?: (running: boolean) => void;
+}
 
 /** Mouse, keyboard and touch. Mouse look uses pointer lock, and plain dragging where lock is not available. */
 export class Controls {
@@ -28,6 +34,8 @@ export class Controls {
   activity = 0;
 
   private active = false;
+  /** Outlives a pause and a lost focus: only the person turns it off. */
+  private _running = false;
   private readonly keys = new Set<string>();
   private pendingYaw = 0;
   private pendingPitch = 0;
@@ -64,6 +72,21 @@ export class Controls {
     surface.addEventListener('contextmenu', (e) => e.preventDefault());
   }
 
+  get running(): boolean {
+    return this._running;
+  }
+
+  setRunning(on: boolean): void {
+    if (Boolean(on) === this._running) return;
+    this._running = Boolean(on);
+    this.events.onRunChange?.(this._running);
+  }
+
+  toggleRun(): boolean {
+    this.setRunning(!this._running);
+    return this._running;
+  }
+
   private get locked(): boolean {
     return document.pointerLockElement === this.surface;
   }
@@ -94,7 +117,7 @@ export class Controls {
     return {
       forward: clamp(held(FORWARD) - held(BACK) + this.scripted.forward - (this.stick?.dy ?? 0) * scale),
       right: clamp(held(RIGHT) - held(LEFT) + this.scripted.right + (this.stick?.dx ?? 0) * scale),
-      sprint: held(FAST) === 1 || this.scripted.sprint || push > 1.55,
+      sprint: this._running || this.scripted.sprint || push > 1.55,
     };
   }
 
@@ -152,7 +175,13 @@ export class Controls {
     if (!this.active) return;
     this.activity++;
     if (e.code === 'Escape') this.events.pause();
-    else if (HANDLED.has(e.code)) {
+    else if (RUN.has(e.code)) {
+      if (!e.repeat) this.toggleRun();
+      e.preventDefault();
+    } else if (e.code === 'KeyT') {
+      if (!e.repeat) this.events.cyclePace?.();
+      e.preventDefault();
+    } else if (HANDLED.has(e.code)) {
       this.keys.add(e.code);
       e.preventDefault();
     }

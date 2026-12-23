@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { AudioEngine } from './audio/AudioEngine';
+import { PACING_CONFIG } from './config';
 import { Controls } from './controls/Controls';
 import { FrameMeter, ResolutionGovernor } from './core/FrameMeter';
 import { Experience, type QualityMode } from './Experience';
@@ -22,6 +23,18 @@ const title = element('title');
 const enterButton = element<HTMLButtonElement>('enter');
 const muteButton = element<HTMLButtonElement>('mute');
 const qualityButton = element<HTMLButtonElement>('quality');
+const paceButton = element<HTMLButtonElement>('pace');
+const runButton = element<HTMLButtonElement>('run');
+const loader = element('loader');
+const loaderBar = element('loader-bar');
+const loaderStage = element('loader-stage');
+const toast = element('toast');
+
+/** The loader's fade in the style sheet, and a little more. */
+const LOADER_FADE_MS = 700;
+/** The bar follows the real progress with this time constant (seconds). Once all work is done it closes faster. */
+const BAR = { follow: 0.25, finish: 0.08 };
+const TOAST_MS = 1100;
 
 /** Keeps the screen on during play. A refusal is normal (low battery, old browser). */
 let wakeLock: WakeLockSentinel | undefined;
@@ -40,9 +53,55 @@ async function keepAwake(on: boolean): Promise<void> {
   } catch { /* the scene works without it */ }
 }
 
+let targetProgress = 0, shownProgress = 0, loaderFrame = 0, loaderAt = 0;
+let loaderFull: (() => void) | undefined;
+function stepLoader(now: number): void {
+  loaderFrame = requestAnimationFrame(stepLoader);
+  const dt = loaderAt ? Math.min((now - loaderAt) / 1000, 0.1) : 0;
+  loaderAt = now;
+  shownProgress += (targetProgress - shownProgress) * (1 - Math.exp(-dt / (loaderFull ? BAR.finish : BAR.follow)));
+  if (targetProgress - shownProgress < 0.002) shownProgress = targetProgress;
+  loaderBar.style.transform = `scaleX(${shownProgress.toFixed(4)})`;
+  if (shownProgress === 1) loaderFull?.();
+}
+function setLoadProgress(progress: number, stage?: string): void {
+  targetProgress = Math.min(Math.max(progress, targetProgress), 1);
+  if (stage && loaderStage.textContent !== stage) loaderStage.textContent = stage;
+}
+/** Resolves when the bar is full. */
+function completeLoader(): Promise<void> {
+  setLoadProgress(1);
+  return new Promise((done) => { loaderFull = done; });
+}
+/** Ends the bar's frame loop, and takes the loader out of the page after its fade. */
+function endLoader(): void {
+  if (!loaderFrame) return;
+  cancelAnimationFrame(loaderFrame);
+  loaderFrame = 0;
+  setTimeout(() => { loader.hidden = true; }, LOADER_FADE_MS);
+}
+
+let toastTimer = 0;
+function hideToast(): void {
+  clearTimeout(toastTimer);
+  toast.classList.remove('shown');
+  toast.setAttribute('aria-hidden', 'true');
+}
+/** A short answer to a key. It never shows outside play. */
+function flashToast(text: string): void {
+  if (state !== 'playing') return;
+  clearTimeout(toastTimer);
+  toast.textContent = text;
+  toast.classList.add('shown');
+  toast.setAttribute('aria-hidden', 'false');
+  toastTimer = window.setTimeout(hideToast, TOAST_MS);
+}
+
 let state: State = 'loading';
 function show(next: State): void {
   state = next;
+  if (next !== 'loading') endLoader();
+  if (next !== 'playing') hideToast();
   void keepAwake(next === 'playing');
   document.body.dataset.state = next;
   cover.inert = next === 'playing';
@@ -69,10 +128,24 @@ function requestedQuality(): QualityMode | null {
   return wanted === 'adaptive' ? 'adaptive' : null;
 }
 
+/** `?pace=2` sets how fast the cosmic events come. Anything that is not a number gives the default. */
+function requestedPace(): number {
+  const wanted = parseFloat(new URLSearchParams(location.search).get('pace') ?? '');
+  if (!Number.isFinite(wanted)) return PACING_CONFIG.defaultPace;
+  return Math.min(Math.max(wanted, PACING_CONFIG.minPace), PACING_CONFIG.maxPace);
+}
+
 /** `?skipIntro=1` starts on the feet, without the opening. */
 const skipIntro = new URLSearchParams(location.search).get('skipIntro') === '1';
 
+/** The loader is on the screen. A hidden page paints nothing, so the wait has an end. */
+const loaderPainted = () => new Promise<void>((done) => {
+  requestAnimationFrame(() => setTimeout(done));
+  setTimeout(done, 250);
+});
+
 async function start(renderer: THREE.WebGLRenderer): Promise<void> {
+  await loaderPainted();
   const phone = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600;
   const gl = renderer.getContext();
   const limits = {
@@ -140,6 +213,21 @@ async function start(renderer: THREE.WebGLRenderer): Promise<void> {
   };
   labelQuality();
 
+  const setEventPace = (pace: number, announce = false) => {
+    world.setEventPace(pace);
+    const now = world.eventPace;
+    const label = PACING_CONFIG.presets.find((p) => p.scale === now)?.label ?? `${+now.toFixed(2)}×`;
+    paceButton.textContent = `Pace: ${label}`;
+    paceButton.setAttribute('aria-label', `Cosmic event pace: ${label}`);
+    if (announce) flashToast(`Pace: ${label}`);
+  };
+  /** The presets rise, so the next one is the first that is faster. After the last comes the first. */
+  const cyclePace = (announce = false) => {
+    const { presets } = PACING_CONFIG;
+    setEventPace((presets.find((p) => p.scale > world.eventPace) ?? presets[0]).scale, announce);
+  };
+  setEventPace(requestedPace());
+
   let entered = false;
   const play = (viaMouse: boolean) => {
     if (state === 'loading' || state === 'failed' || state === 'playing') return;
@@ -160,7 +248,14 @@ async function start(renderer: THREE.WebGLRenderer): Promise<void> {
     muteButton.textContent = audio.muted ? 'Unmute' : 'Mute';
     muteButton.setAttribute('aria-pressed', String(audio.muted));
   };
-  const controls = new Controls(canvas, element('pad'), element('touch'), { pause, mute });
+  const controls = new Controls(canvas, element('pad'), element('touch'), {
+    pause, mute,
+    cyclePace: () => cyclePace(true),
+    onRunChange: (running) => {
+      runButton.setAttribute('aria-pressed', String(running));
+      flashToast(running ? 'Run: On' : 'Run: Off');
+    },
+  });
 
   /** The gaze settles from the landing view to the walking view. Any input ends it at once. */
   let glide: { from: number; to: number; at: number; activity: number } | null = null;
@@ -208,6 +303,10 @@ async function start(renderer: THREE.WebGLRenderer): Promise<void> {
       mute();
       return;
     }
+    if (e.target === paceButton) {
+      cyclePace();
+      return;
+    }
     if (e.target === qualityButton) {
       setQualityMode(world.qualityMode === 'maximum' ? 'adaptive' : 'maximum');
       return;
@@ -224,6 +323,11 @@ async function start(renderer: THREE.WebGLRenderer): Promise<void> {
     }
   });
   element('hold').addEventListener('click', pause);
+  runButton.addEventListener('click', (e) => {
+    e.stopPropagation();
+    controls.toggleRun();
+    runButton.blur();       // the touch layer is hidden from screen readers, so it must not hold the focus
+  });
   document.addEventListener('visibilitychange', () => {
     audio.setHidden(document.hidden);
     if (document.hidden) pause();
@@ -233,14 +337,16 @@ async function start(renderer: THREE.WebGLRenderer): Promise<void> {
 
   let ready = false;
   installTestHook({
-    world, controls, meter, limits, setQualityMode,
+    world, controls, meter, limits, setQualityMode, setEventPace,
     status: () => ({ ready, entered, paused: state === 'paused', muted: audio.muted, viewport: [...viewport] }),
     enter: () => play(false),
   });
 
   resize();
   new ResizeObserver(() => { stale = true; }).observe(canvas);
-  await world.prepare();
+  await world.prepare((progress, stage) => setLoadProgress(progress, stage));
+  await completeLoader();
+  if (state !== 'loading') return;       // the graphics context was lost on the way
 
   let before = performance.now();
   let wading = false;
@@ -269,6 +375,7 @@ async function start(renderer: THREE.WebGLRenderer): Promise<void> {
 const renderer = createRenderer();
 enterButton.addEventListener('click', () => { if (state === 'failed') location.reload(); });
 if (renderer) {
+  loaderFrame = requestAnimationFrame(stepLoader);
   canvas.addEventListener('webglcontextlost', () => {
     renderer.setAnimationLoop(null);
     show('failed');

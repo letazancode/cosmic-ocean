@@ -106,6 +106,32 @@ function mass(x: number, y: number, z: number): number {
   return out;
 }
 
+export interface ObstaclePush { x: number; z: number; hit: boolean; nx: number; nz: number }
+/** The height at which a walker meets the stack (m): solid stone just over the water. */
+const SHIN = 0.08;
+/** Keeps a walker of this radius out of the sea stack. Far from it nothing is worked out. `nx`, `nz`: the way out of the rock, 0 without a hit. */
+export function pushOutOfSeaStack(x: number, z: number, radius: number): ObstaclePush {
+  const push: ObstaclePush = { x, z, hit: false, nx: 0, nz: 0 };
+  if (x < -9.7 || x > -6.1 || z < -24.1 || z > -21.7) return push;
+  // The second round clears what the first one leaves where two cliffs meet.
+  for (let round = 0; round < 2; round++) {
+    const d = mass(push.x, SHIN, push.z), e = 0.04;
+    if (d >= radius) break;
+    let nx = mass(push.x + e, SHIN, push.z) - mass(push.x - e, SHIN, push.z);
+    let nz = mass(push.x, SHIN, push.z + e) - mass(push.x, SHIN, push.z - e);
+    // In the very middle the rock has no slope. The way out is then away from the middle, or toward the walk.
+    if (Math.hypot(nx, nz) < 1e-6) { nx = push.x + 7.75; nz = push.z + 22.75; }
+    if (Math.hypot(nx, nz) < 1e-6) { nx = 0; nz = 1; }
+    const l = Math.hypot(nx, nz);
+    push.hit = true;
+    push.nx = nx / l;
+    push.nz = nz / l;
+    push.x += push.nx * (radius - d);
+    push.z += push.nz * (radius - d);
+  }
+  return push;
+}
+
 /** A column: its middle, its pull (m2), and the two planes that its top broke along. Each plane is a height at the middle and its rise along u and v. */
 interface Column { u: number; v: number; pull: number; tops: readonly (readonly [at: number, u: number, v: number])[] }
 const known = new Map<number, Column>();

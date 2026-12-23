@@ -3,6 +3,7 @@
   --dim: rgb(214 222 235 / 0.78);
   --line: rgb(214 222 235 / 0.34);
   --night: #02040a;
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
   --edge-x: max(clamp(20px, 5vw, 72px), env(safe-area-inset-left), env(safe-area-inset-right));
   --edge-y: clamp(20px, 5.5vh, 64px);
   color-scheme: dark;
@@ -40,13 +41,122 @@ body {
   opacity: 0;
   touch-action: none;
   outline: none;
-  transition: opacity 1.6s ease;
+  transition: opacity 0.9s ease;
 }
 body:not([data-state="loading"]) #view { opacity: 1; }
 /* Without pointer lock the visitor drags to look, so the cursor stays. */
 body[data-state="playing"][data-look="lock"] #view { cursor: none; }
 body[data-state="playing"][data-look="drag"] #view { cursor: grab; }
 body[data-state="playing"][data-look="drag"] #view:active { cursor: grabbing; }
+
+/* Loading. Only transform and opacity move, so the compositor keeps it smooth while the page compiles shaders. */
+#loader {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: calc(var(--edge-y) + env(safe-area-inset-top)) var(--edge-x) calc(var(--edge-y) + env(safe-area-inset-bottom));
+  overflow: hidden;
+  text-align: center;
+  background: #050a1c;
+}
+body:not([data-state="loading"]) #loader {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.65s ease, visibility 0s 0.65s;
+}
+/* After the fade nothing of it stays in the page's frame work. */
+#loader[hidden],
+body[data-state="playing"] #loader, body[data-state="paused"] #loader, body[data-state="failed"] #loader { display: none; }
+body[data-state="playing"] #loader *, body[data-state="paused"] #loader *, body[data-state="failed"] #loader * { animation: none; }
+
+/* Twilight above, its darker mirror below, and a thin warm glow where they meet. */
+.loader-backdrop {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(90% 9% at 50% 68%, rgb(255 214 166 / 0.16), rgb(255 214 166 / 0) 100%),
+    linear-gradient(180deg, #060a1f 0%, #0d1740 38%, #1c2a5a 67.6%, #10193f 68.4%, #070c22 84%, #03050f 100%);
+}
+.loader-nebula {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(1.5px 1.5px at 14% 18%, rgb(255 241 216 / 0.9), transparent),
+    radial-gradient(1px 1px at 27% 41%, rgb(196 214 255 / 0.8), transparent),
+    radial-gradient(1.5px 1.5px at 71% 12%, rgb(196 214 255 / 0.9), transparent),
+    radial-gradient(1px 1px at 86% 33%, rgb(255 241 216 / 0.8), transparent),
+    radial-gradient(1px 1px at 61% 27%, rgb(255 255 255 / 0.7), transparent),
+    radial-gradient(1px 1px at 8% 56%, rgb(255 255 255 / 0.6), transparent),
+    radial-gradient(1px 1px at 93% 60%, rgb(196 214 255 / 0.6), transparent),
+    radial-gradient(60% 34% at 50% 40%, rgb(255 205 148 / 0.17), rgb(255 205 148 / 0) 100%),
+    radial-gradient(70% 46% at 22% 26%, rgb(104 92 190 / 0.3), rgb(104 92 190 / 0) 100%),
+    radial-gradient(64% 42% at 82% 38%, rgb(52 112 184 / 0.28), rgb(52 112 184 / 0) 100%),
+    radial-gradient(60% 18% at 50% 88%, rgb(93 118 158 / 0.16), rgb(93 118 158 / 0) 100%);
+  animation: loader-breathe 7s ease-in-out infinite alternate;
+}
+.loader-emblem {
+  position: relative;
+  flex: none;
+  width: clamp(104px, 20vmin, 240px);
+  aspect-ratio: 1;
+  margin-bottom: clamp(16px, 4vh, 48px);
+}
+/* Two tilted orbits. Each one is a trail of light behind its star. */
+.loader-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, rgb(255 220 176 / 0.08), rgb(255 220 176 / 0.16) 45%, rgb(255 220 176 / 0.95));
+  -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 7px), #000 calc(100% - 6px), #000 calc(100% - 4px), transparent calc(100% - 3px));
+  mask: radial-gradient(closest-side, transparent calc(100% - 7px), #000 calc(100% - 6px), #000 calc(100% - 4px), transparent calc(100% - 3px));
+  transform: rotate(-20deg) rotateX(64deg) rotate(0deg);
+  animation: loader-orbit-outer 5.2s linear infinite;
+}
+.loader-ring.inner {
+  inset: 17%;
+  background: conic-gradient(from 0deg, rgb(150 184 240 / 0.95), rgb(150 184 240 / 0.16) 55%, rgb(150 184 240 / 0.08));
+  transform: rotate(24deg) rotateX(58deg) rotate(0deg);
+  animation: loader-orbit-inner 3.8s linear infinite;
+}
+.loader-core {
+  position: absolute;
+  inset: 32%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, #fff6e6 0 9%, rgb(255 220 176 / 0.62) 17%, rgb(255 205 148 / 0.18) 46%, rgb(255 205 148 / 0) 100%);
+  animation: loader-glow 2.6s ease-in-out infinite alternate;
+}
+@keyframes loader-orbit-outer { to { transform: rotate(-20deg) rotateX(64deg) rotate(360deg); } }
+@keyframes loader-orbit-inner { to { transform: rotate(24deg) rotateX(58deg) rotate(-360deg); } }
+@keyframes loader-glow { from { opacity: 0.7; transform: scale(0.92); } to { opacity: 1; transform: scale(1.08); } }
+@keyframes loader-breathe { from { opacity: 0.72; } to { opacity: 1; } }
+
+.loader-series, .loader-title, #loader-stage, .loader-track { position: relative; max-width: 100%; }
+.loader-series { color: var(--dim); font-size: 15px; }
+.loader-title {
+  margin-top: 2px;
+  font: 400 clamp(30px, 5vw, 76px)/1.06 var(--serif);
+  letter-spacing: -0.012em;
+  text-wrap: balance;
+}
+#loader-stage { min-height: 1.4em; margin-top: clamp(16px, 3vh, 32px); color: var(--dim); font-size: 14px; overflow-wrap: anywhere; }
+.loader-track {
+  width: min(260px, 100%);
+  height: 2px;
+  margin-top: 12px;
+  overflow: hidden;
+  border-radius: 1px;
+  background: rgb(214 222 235 / 0.18);
+}
+#loader-bar {
+  height: 100%;
+  background: linear-gradient(90deg, #96b8f0, #ffdcb0);
+  transform: scaleX(0);
+  transform-origin: left;
+}
 
 /* Entry and pause. The words sit low on the dark water and leave the sky free. */
 #cover {
@@ -66,13 +176,15 @@ body[data-state="playing"] #cover {
   visibility: hidden;
   transition: opacity 0.7s ease, visibility 0s 0.7s;
 }
-body[data-state="loading"] #cover, body[data-state="failed"] #cover { cursor: default; }
+/* The loader stands alone. The words come in while it fades. */
+body[data-state="loading"] #cover { opacity: 0; visibility: hidden; pointer-events: none; }
+body[data-state="failed"] #cover { cursor: default; }
 
 .words { min-width: 0; }
 .series { color: var(--dim); font-size: 15px; }
 h1 {
   margin: 2px 0 clamp(16px, 3vh, 28px) -0.04em;
-  font: 400 clamp(32px, 6.2vw, 84px)/1.02 "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+  font: 400 clamp(32px, 6.2vw, 84px)/1.02 var(--serif);
   letter-spacing: -0.012em;
   text-wrap: balance;
 }
@@ -98,13 +210,14 @@ button {
 #enter:disabled { background: none; border-color: transparent; color: var(--dim); padding-left: 0; cursor: default; }
 @media (hover: hover) {
   #enter:not(:disabled):hover { background: #fff1d8; border-color: #fff1d8; }
-  #mute:hover, #quality:hover { border-color: var(--ink); }
+  #pace:hover, #mute:hover, #quality:hover { border-color: var(--ink); }
 }
 button:focus-visible { outline: 2px solid #ffdcb0; outline-offset: 3px; }
-#mute, #quality { display: none; }
+#pace, #mute, #quality { display: none; }
+body[data-state="ready"] #pace, body[data-state="paused"] #pace,
 body[data-state="paused"] #mute, body[data-state="paused"] #quality { display: block; }
 
-.keys { display: flex; flex: none; gap: 22px; padding-bottom: 4px; font-size: 14px; }
+.keys { display: flex; flex: none; flex-wrap: wrap; max-width: 100%; gap: 10px 22px; padding-bottom: 4px; font-size: 14px; }
 .keys dt { color: var(--ink); }
 .keys dd { color: var(--dim); }
 .keys.thumb { display: none; }
@@ -116,8 +229,17 @@ body[data-state="failed"] .keys { display: none; }
 @media (max-width: 860px) {
   #cover { flex-direction: column; align-items: flex-start; justify-content: flex-end; }
 }
+@media (max-width: 400px) {
+  .actions { gap: 10px; }
+  .actions button { padding: 0 18px; }
+  .keys { column-gap: 18px; }
+}
 @media (max-height: 420px) {
   h1 { font-size: 34px; margin-bottom: 12px; }
+  #cover { row-gap: 16px; }
+  .loader-emblem { width: 84px; margin-bottom: 10px; }
+  .loader-title { font-size: 28px; }
+  #loader-stage { margin-top: 10px; }
 }
 
 /* Touch controls exist only while a thumb needs them. */
@@ -153,9 +275,57 @@ body:not([data-state="playing"]) #touch { display: none; }
   place-items: center;
   pointer-events: none;
 }
-#touch.shown #hold { pointer-events: auto; }
+#touch.shown #hold, #touch.shown #run { pointer-events: auto; }
 #hold i { width: 12px; height: 15px; border: solid var(--dim); border-width: 0 3px; }
+/* Below the pause button, on the same right edge. */
+#run {
+  position: absolute;
+  top: calc(64px + env(safe-area-inset-top));
+  right: calc(8px + env(safe-area-inset-right));
+  min-width: 48px;
+  min-height: 48px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--dim);
+  pointer-events: none;
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+}
+#run[aria-pressed="true"] { border-color: #ffdcb0; background: rgb(255 220 176 / 0.16); color: var(--ink); }
+
+/* Answers a press of Shift or T, then leaves the picture. */
+#toast {
+  position: absolute;
+  bottom: calc(var(--edge-y) + env(safe-area-inset-bottom));
+  left: 50%;
+  display: none;
+  padding: 7px 16px;
+  border-radius: 999px;
+  background: rgb(2 4 10 / 0.5);
+  font-size: 14px;
+  white-space: nowrap;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translate(-50%, 6px);
+  transition: opacity 0.2s ease, transform 0.2s ease, visibility 0s 0.2s, display 0.2s;
+  transition-behavior: allow-discrete;
+}
+#toast.shown {
+  display: block;
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0);
+  transition-delay: 0s;
+}
+@starting-style { #toast.shown { opacity: 0; transform: translate(-50%, 6px); } }
+body:not([data-state="playing"]) #toast { display: none; transition: none; }
+/* The walking pad has the lower left of a phone. The top centre is free. */
+@media (pointer: coarse) {
+  #toast { top: calc(14px + env(safe-area-inset-top)); bottom: auto; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   * { transition-duration: 0.01s !important; }
+  #loader * { animation: none; }
 }
